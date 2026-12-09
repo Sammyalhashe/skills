@@ -1,0 +1,5 @@
+{
+  "name": "rex-edit-workflow",
+  "description": "Editing workspace in Rex: Neovim pane over --listen, Hunk diff pane, :Cargo or rex-pane builds that close on pass.",
+  "version": "1.0.0"
+}
