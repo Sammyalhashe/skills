@@ -122,6 +122,52 @@ nvim --server "$sock" --remote-expr \
 `rex block close <block>` for a rex pane. When it fails, leave it open so
 the user can read it.
 
+## 4. Learning mode
+
+Turn this on when the user says they are learning something (a language, a
+protocol, a library, the codebase), and keep it on for the rest of the session.
+Besides review notes, leave a few **learning notes** in the Hunk tab. Each one
+explains something about the implementation or the technology around it that
+is worth knowing.
+
+The goal is a small number of notes the user will actually remember. If most
+notes are filler, the good ones get skimmed past too, so err toward fewer.
+
+**Bar for a learning note.** Keep a note only if all of these hold:
+
+- It's non-obvious. A careful reader new to the topic would not get it from the
+  code or the first page of the docs.
+- It's anchored. It explains the exact line it sits on, not the topic in general.
+- It transfers. The lesson still applies outside this file (how TLS, async I/O,
+  the type system, or the protocol actually behave).
+- It hasn't been covered yet this session.
+
+Never write a note that restates the code, explains syntax, gives generic best
+practice ("handle errors"), or defines a term the user can look up in one search.
+
+**Budget.** At most 3 learning notes per batch of edits, and roughly 1 per 3
+changed hunks overall. Zero is a fine answer. To choose, draft every candidate,
+rank them by "would the user say *huh, I didn't know that*", and keep only the
+top ones. If you hesitate over a note, drop it.
+
+**Format.** These go alongside review notes, so keep the two apart:
+
+- `author`: `learn`
+- `summary`: `Learn: <one-sentence takeaway>`
+- `rationale`: 2-3 sentences on why it works that way. Optionally end with one
+  doc link.
+
+Record each topic you cover in `/tmp/<project>-learn-topics.txt`, and check that
+file before writing a note so you don't repeat one.
+
+**Calibration** (from an mTLS proxy built in Rust):
+
+| Keep | Drop |
+|------|------|
+| With TLS 1.3 the client finishes its handshake before the server has verified the client cert, so a rejection shows up on the client's first read, not at connect. | `Arc` is a reference-counted pointer. |
+| `copy_bidirectional` forwards one side's EOF as a half-close and keeps the other direction open, which is why the proxy doesn't cut off the router's last response. | Use `?` to propagate errors. |
+| The server's handshake completes only after the client cert is verified, so dialing the router after `accept` means rejected clients never reach it. | rustls is a TLS library written in Rust. |
+
 ## Rules for agents
 
 - Never send input to your own pane (`$REX_BLOCK`).
@@ -140,6 +186,8 @@ the user can read it.
   `len(filter(getbufinfo({"bufmodified":1}), {_,b -> b.name !~ "^term://"}))`
   should be `0`.
 - Don't run `hunk diff` in your own shell; it's a TUI for the user's pane.
+- Learning notes are opt-in (the user says they're learning) and capped. When
+  in doubt, leave the note out.
 - Keep one Hunk tab per project, named `Hunk: <project>`. When several
   projects are in play, select the session with `--repo <project-root>`.
 - Keep Hunk in its background tab and never focus it. Closing that tab drops
