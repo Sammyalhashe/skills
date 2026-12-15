@@ -19,6 +19,24 @@ packages.${system}.skill-sops-nix
 packages.${system}.skill-caveman
 ```
 
+### Prompt templates
+
+Slash commands adapted from the "Goated Prompts" note Mitchell Hashimoto showed
+in [this interview](https://youtu.be/qHrXR1KYVjg?t=1662). Apart from
+`commit-style`, they run only when typed, never automatically.
+
+| Command | What it does | Source |
+| --- | --- | --- |
+| `/simplify-pass` | Simplification pass over a diff, ending in net less code | Shown on screen |
+| `/incremental-commits` | Splits work into a stack of reviewable commits | Start shown; the rest was cut off and is our own |
+| `/dispatch-handoffs` | Runs handoffs in parallel Rex tabs with a Hunk diff each, then lands approved ones | Shown on screen |
+| `/commit-style` | Plain commit messages with no co-author and no push | Shown on screen |
+| `/pr-review` | Adversarial PR review report | Start shown; the rest was cut off and is our own |
+| `/repro` | Reproduces a bug report from first principles | Described aloud, written by us |
+| `/security-advisory` | Triages an advisory: severity and whether it needs a CVE | Described aloud, written by us |
+
+All of them are adapted for jj.
+
 ### Agent Personas
 
 Specialized personas that shape how the AI approaches problems:
