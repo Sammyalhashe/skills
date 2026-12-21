@@ -42,6 +42,19 @@ base directory). Run `scripts/jj-pr-review` with no arguments for usage.
 
 ## Set up
 
+0. **No PR given?** List the open PRs of the current project with `gh` and
+   ask which one to review. Resolve the repo from the remotes
+   (`jj git remote list`), preferring `upstream` over `origin`, and set
+   `GH_HOST` to the remote's host (`bbgithub.dev.bloomberg.com` or
+   `github.com`):
+
+   ```
+   GH_HOST=<host> gh pr list --repo <owner/repo> --state open \
+     --json number,title,author,headRefName,isDraft,updatedAt
+   ```
+
+   Show number, title, author and branch, then continue with the chosen
+   number. If `gh pr list` returns nothing, say so and ask for a PR.
 1. **Read the PR.** Accept a URL, `owner/repo#N`, or "PR N" plus a repo name
    (ask if unclear). Use `bbgithub-pr-read` with `actions: ["view"]` (load it
    with ToolSearch). For github.com repos use `GH_HOST=github.com gh pr view`.
