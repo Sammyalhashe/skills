@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Keeps a PR review as two jj commits on the merge base: REVIEWED #N, then UNREVIEWED #N
+# (the working copy). UNREVIEWED's tree is always the PR head, so its diff is what's left.
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  jj-pr-review setup   <pr> <head-remote> <head-branch> <head-sha> <base-remote> <base-branch> [head-remote-url]
+  jj-pr-review refresh <pr> [head-sha]
+  jj-pr-review status  <pr>
+  jj-pr-review mark    <pr> [paths...]   # no paths: pick hunks interactively in the diff editor
+  jj-pr-review finish  <pr>
+EOF
+  exit 2
+}
+
+die() { echo "jj-pr-review: $*" >&2; exit 1; }
+jjq() { jj --color=never "$@"; }
+
+reviewed() { echo "exactly(subject(exact:\"REVIEWED #$1\"), 1)"; }
+unreviewed() { echo "exactly(subject(exact:\"UNREVIEWED #$1\"), 1)"; }
+remote_branch() { echo "exactly(remote_bookmarks(exact:\"$2\", exact:\"$1\"), 1)"; }
+commit_of() { jjq log --no-graph -r "$1" -T 'commit_id ++ "\n"'; }
+exists() { [[ -n "$(jjq log --no-graph -r "subject(exact:\"$1\")" -T 'commit_id')" ]]; }
+
+trailer() {
+  jjq log --no-graph -r "$(unreviewed "$1")" -T description | sed -n "s/^$2: //p"
+}
+
+unreviewed_message() {
+  printf 'UNREVIEWED #%s\n\npr-head-remote: %s\npr-head-branch: %s\npr-base-remote: %s\npr-base-branch: %s\npr-head-commit: %s\n' "$@"
+}
+
+fetch() { jjq git fetch --remote "$1" --branch "$2"; }
+
+check_head() {
+  [[ -z $2 || $1 == "$2"* ]] ||
+    die "fetched head is $1 but the PR head is $2 (PR updated since it was read, or wrong remote?)"
+}
+
+status() {
+  local pr=$1
+  echo "== Reviewed (jj diff -r $(jjq log --no-graph -r "$(reviewed "$pr")" -T 'change_id.short()'))"
+  jjq diff --stat -r "$(reviewed "$pr")"
+  echo "== Unreviewed (jj diff -r $(jjq log --no-graph -r "$(unreviewed "$pr")" -T 'change_id.short()'))"
+  jjq diff --stat -r "$(unreviewed "$pr")"
+  echo "== PR head: $(trailer "$pr" pr-head-commit)"
+}
+
+setup() {
+  [[ $# -ge 6 ]] || usage
+  local pr=$1 head_remote=$2 head_branch=$3 head_sha=$4 base_remote=$5 base_branch=$6 url=${7:-}
+  exists "REVIEWED #$pr" && die "review of #$pr already exists; use refresh, or finish to start over"
+
+  if ! jjq git remote list | awk '{print $1}' | grep -qxF "$head_remote"; then
+    [[ -n $url ]] || die "no remote named $head_remote; pass its clone URL as the 6th argument"
+    jjq git remote add "$head_remote" "$url"
+  fi
+
+  fetch "$base_remote" "$base_branch"
+  fetch "$head_remote" "$head_branch"
+  local head base previous
+  head=$(commit_of "$(remote_branch "$head_remote" "$head_branch")")
+  check_head "$head" "$head_sha"
+  base=$(commit_of "fork_point($head | $(remote_branch "$base_remote" "$base_branch"))")
+  previous=$(jjq log --no-graph -r @ -T 'change_id.short()')
+
+  jjq new "$base" -m "REVIEWED #$pr"
+  jjq new -m "$(unreviewed_message "$pr" "$head_remote" "$head_branch" "$base_remote" "$base_branch" "$head")"
+  jjq restore --from "$head"
+
+  echo "Previous working copy was $previous (jj edit $previous to go back)."
+  status "$pr"
+}
+
+refresh() {
+  [[ $# -ge 1 ]] || usage
+  local pr=$1 head_sha=${2:-}
+  local head_remote head_branch base_remote base_branch old_head
+  head_remote=$(trailer "$pr" pr-head-remote)
+  head_branch=$(trailer "$pr" pr-head-branch)
+  base_remote=$(trailer "$pr" pr-base-remote)
+  base_branch=$(trailer "$pr" pr-base-branch)
+  old_head=$(trailer "$pr" pr-head-commit)
+
+  fetch "$base_remote" "$base_branch"
+  fetch "$head_remote" "$head_branch"
+  local head
+  head=$(commit_of "$(remote_branch "$head_remote" "$head_branch")")
+  check_head "$head" "$head_sha"
+  if [[ $head == "$old_head" ]]; then
+    echo "No new commits on #$pr since $old_head."
+    status "$pr"
+    return
+  fi
+
+  local old_base new_base
+  old_base=$(commit_of "$(reviewed "$pr")-")
+  new_base=$(commit_of "fork_point($head | $(remote_branch "$base_remote" "$base_branch"))")
+  if [[ $new_base != "$old_base" ]]; then
+    echo "Merge base moved from $old_base to $new_base (author rebased); moving the review onto it."
+    jjq rebase -s "$(reviewed "$pr")" -d "$new_base"
+    if [[ -n "$(jjq log --no-graph -r "$(reviewed "$pr") & conflicts()" -T 'commit_id')" ]]; then
+      echo "WARNING: REVIEWED #$pr now has conflicts: reviewed hunks no longer apply to the new base."
+      echo "Inspect with: jj diff -r '$(reviewed "$pr")'   Undo the whole refresh with: jj op log, then jj op restore <id>"
+    fi
+  fi
+
+  jjq restore --from "$head" --into "$(unreviewed "$pr")"
+  jjq describe -r "$(unreviewed "$pr")" \
+    -m "$(unreviewed_message "$pr" "$head_remote" "$head_branch" "$base_remote" "$base_branch" "$head")"
+
+  echo "PR head moved $old_head -> $head."
+  echo "Author's changes alone: jj diff --from $old_head --to $head"
+  status "$pr"
+}
+
+mark() {
+  [[ $# -ge 1 ]] || usage
+  local pr=$1
+  shift
+  local interactive=()
+  [[ $# -eq 0 ]] && interactive=(--interactive)
+  # --keep-emptied stops jj abandoning UNREVIEWED once everything is reviewed.
+  jj squash --from "$(unreviewed "$pr")" --into "$(reviewed "$pr")" \
+    --keep-emptied --use-destination-message "${interactive[@]}" "$@"
+}
+
+finish() {
+  [[ $# -eq 1 ]] || usage
+  local pr=$1
+  local base
+  base=$(commit_of "$(reviewed "$pr")-")
+  jjq abandon "$(reviewed "$pr") | $(unreviewed "$pr")"
+  echo "Abandoned the review commits for #$pr (jj undo to restore). Working copy is on the merge base $base."
+}
+
+[[ $# -ge 2 ]] || usage
+command=$1
+shift
+[[ $1 =~ ^[0-9]+$ ]] || die "PR number must be numeric: $1"
+case $command in
+  setup | refresh | status | mark | finish) "$command" "$@" ;;
+  *) usage ;;
+esac
